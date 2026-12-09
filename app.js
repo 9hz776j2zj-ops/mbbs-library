@@ -378,8 +378,10 @@ async function doJob(j){
     if(j.copy){if(free<j.file.size*1.1+200e6){note='There was not enough space to keep a copy, so only the search index was saved.'}else{prog(j,'Copying into the app',0,j.file.size,'bytes');where=await storeFile(j.id,j.file,(d,t)=>prog(j,'Copying into the app',d,t,'bytes'))}}
     rec={id:j.id,name:j.file.name.replace(/\.pdf$/i,''),fname:j.file.name,subject:j.subject,cat:j.cat,size:j.file.size,added:Date.now(),where,ocr:j.ocr,status:'indexing',next:1,pages:0};
     if(note)rec.note=note;
+    if(j.nf){rec.nf=true;rec.box=j.box||'lect';rec.folder=j.folder||''}
     if(where==='link')mem.file.set(rec.id,j.file);else file=await storedFile(rec);
     j.rec=rec;lib.set(rec.id,rec);await saveMeta(rec);render();
+    if(j.openNow){j.openNow=false;if($('#nfPanel').classList.contains('open')){nfReopen=true;closeNf()}openBook(rec,{p:1,y:0})}
   }
   if(!file)file=await storedFile(rec)||mem.file.get(rec.id);
   if(!file)throw new Error('Choose the PDF file again to continue.');
@@ -411,11 +413,13 @@ async function init(){
     try{for(const t of(await tx('topics','readonly',s=>s.getAll()))||[])tracker.set(t.id,t)}catch(e){}
   }
   if(!subjects.includes(cur))cur=subjects[0]||'Medicine';
-  render();setStatus();
+  try{const n=await tx('kv','readonly',o=>o.get('notes'));if(n&&Array.isArray(n.folders))notes=Object.assign({folders:[],files:[]},n)}catch(e){}
+  try{const u=await tx('kv','readonly',o=>o.get('ui'));if(u)ui=Object.assign({boxes:[],order:null},u)}catch(e){}
+  renderTools();render();setStatus();
   // carry on with books whose reading was interrupted
   for(const r of lib.values())if(r.status==='indexing'&&r.where!=='link'){jobs.push({kind:'resume',rec:r,id:r.id,stage:'Waiting',done:0,total:0})}
   if(jobs.length)runJobs();
-  if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if('serviceWorker'in navigator&&location.protocol==='https:'){const had=!!navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')r.update().catch(()=>{})})}).catch(()=>{});let done=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!had||done)return;done=true;if(!jobs.length){toast('App updated. Reloading…');setTimeout(()=>location.reload(),900)}})}
 }
 async function setStatus(){
   const all=[...lib.values()],n=all.length,sz=all.reduce((a,r)=>a+(r.size||0),0);let extra='';
@@ -430,14 +434,14 @@ function paintTools(){const n=dueCount();$('#reviseBtn').textContent=n?`Revise f
 function render(){
   const all=[...lib.values()];
   $('#tabs').innerHTML=subjects.map(s=>{const n=all.filter(r=>r.subject===s).length;return`<button class="tab" role="tab" style="--c:${colorOf(s)}" aria-selected="${s===cur}" data-s="${esc(s)}">${esc(s)}${n?` <small>${n}</small>`:''}</button>`}).join('')+`<button class="tab add" id="addSubj" type="button">+ Subject</button>`;
-  const books=all.filter(r=>r.subject===cur);
-  $('#shH').innerHTML=`<span>Books in ${esc(cur)}</span>${books.length||jobs.some(j=>j.subject===cur)?'':`<button class="x" id="delSubj" type="button">Remove this subject</button>`}`;
+  const books=all.filter(r=>r.subject===cur&&!r.nf);
+  $('#shH').innerHTML=`<span>Books in ${esc(cur)}</span>${books.length||all.some(r=>r.subject===cur)||notes.folders.some(f=>f.subject===cur)||notes.files.some(f=>f.subject===cur)||jobs.some(j=>j.subject===cur)?'':`<button class="x" id="delSubj" type="button">Remove this subject</button>`}`;
   $('#catSeg').innerHTML=CATS.map(c=>`<button type="button" data-c="${c.k}" aria-pressed="${prefs.cat===c.k}">${c.n}</button>`).join('');
   $('#optCopy').checked=prefs.copy;$('#optOcr').checked=prefs.ocr;
   const linkWait=books.filter(r=>r.where==='link'&&r.status==='ready'&&!mem.file.has(r.id)).length;
   let h=linkWait?`<div class="banner"><span>${linkWait} book${linkWait>1?'s are':' is'} saved as index only. Search works now. To open ${linkWait>1?'them':'it'}, choose the PDF${linkWait>1?'s':''} once each time you open the app.</span><button class="btn sm" id="relinkAll" type="button">Choose PDFs</button></div>`:'';
-  const pend=jobs.filter(j=>(j.rec?j.rec.subject:j.subject)===cur&&!(j.rec&&lib.has(j.rec.id)));
-  if(pend.length||failed.some(j=>j.subject===cur))h+=`<p class="cathead"><span>Adding</span><span>${jobs.length} in queue</span></p><ul class="shelf">${pend.map(j=>jobRow(j)).join('')}${failed.filter(j=>j.subject===cur).map(j=>`<li class="book" style="--c:var(--bad)"><i></i><div><b>${esc(j.file.name)}</b><span class="warn">${esc(j.err)}</span></div><div class="acts"><button class="btn ghost sm" data-dismiss="${j.id}">OK</button></div></li>`).join('')}</ul>`;
+  const pend=jobs.filter(j=>!j.nf&&(j.rec?j.rec.subject:j.subject)===cur&&!(j.rec&&lib.has(j.rec.id)));
+  if(pend.length||failed.some(j=>!j.nf&&j.subject===cur))h+=`<p class="cathead"><span>Adding</span><span>${jobs.length} in queue</span></p><ul class="shelf">${pend.map(j=>jobRow(j)).join('')}${failed.filter(j=>!j.nf&&j.subject===cur).map(j=>`<li class="book" style="--c:var(--bad)"><i></i><div><b>${esc(j.file.name)}</b><span class="warn">${esc(j.err)}</span></div><div class="acts"><button class="btn ghost sm" data-dismiss="${j.id}">OK</button></div></li>`).join('')}</ul>`;
   for(const c of CATS){
     const bs=books.filter(r=>(r.cat||'other')===c.k).sort((a,b)=>a.added-b.added);if(!bs.length)continue;
     h+=`<p class="cathead"><span>${c.n}</span><span>${bs.length}</span></p><ul class="shelf">${bs.map(r=>{
@@ -449,6 +453,7 @@ function render(){
   $('#shelf').innerHTML=h;
   jobs.forEach(paintJob);paintTools();
   if(!$('#q').value.trim())renderIntro();
+  paintNotes();
 }
 function jobRow(j,r){
   const name=r?r.name:j.file.name.replace(/\.pdf$/i,'');
@@ -594,6 +599,7 @@ function closeReader(fromPop){
   while(panes.length>1)removePane(panes[panes.length-1]);
   relinkFor=null;
   if(!fromPop&&location.hash==='#reader')history.back();
+  if(nfReopen){nfReopen=false;openNf()}
 }
 async function openBook(rec,target,targets,pane){
   openReader();pane=pane||panes[0];setActive(pane);await pane.open(rec,target,targets);
@@ -991,7 +997,7 @@ async function restore(file){
       const o=JSON.parse(line,dec);
       if(!head){if(o.app!=='mbbs-final-library')throw new Error('This is not a backup from MBBS Final Year Library.');head=o;kind=o.kind;continue}
       let{s,k,v}=o;
-      if(s==='kv'){if(k==='subjects'&&Array.isArray(v)){for(const x of v)if(!subjects.includes(x))subjects.push(x);await saveSubjects()}continue}
+      if(s==='kv'){if(k==='subjects'&&Array.isArray(v)){for(const x of v)if(!subjects.includes(x))subjects.push(x);await saveSubjects()}if(k==='ui'&&v&&Array.isArray(v.boxes)){for(const b of v.boxes)if(!ui.boxes.some(x=>x.k===b.k))ui.boxes.push(b);if(!ui.order&&v.order)ui.order=v.order;saveUi();renderTools()}if(k==='notes'&&v&&Array.isArray(v.folders)){for(const f of v.folders)if(!nfFolder(f.id))notes.folders.push(f);for(const f of v.files||[])if(!notes.files.some(x=>x.id===f.id))notes.files.push(f);await saveNotes()}continue}
       if(s==='meta'){
         const local=[...lib.values()].find(r=>r.id===v.id)||[...lib.values()].find(r=>r.size===v.size&&r.name===v.name);
         if(local){idMap.set(v.id,local.id);continue}
@@ -1132,7 +1138,7 @@ $('#vNight').onclick=()=>{prefs.night=((prefs.night||0)+1)%3;savePrefs();applyNi
 $('#vSpeak').onclick=speakToggle;
 $('#panes').addEventListener('click',e=>{const b=e.target.closest('[data-pk]');if(!b)return;const pane=panes.find(p=>p.el.contains(b));if(pane)openInPane(pane,lib.get(b.dataset.pk))});
 window.addEventListener('popstate',()=>{if(location.hash!=='#reader')closeReader(true)});
-document.addEventListener('keydown',e=>{if(e.key!=='Escape'||$('#dlg').classList.contains('open'))return;if(!$('#selbar').hidden){hideSel();return}if($('#sum').classList.contains('open')){closeSummary();return}if($('#study').classList.contains('open')){closeStudy();return}closeReader()});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape'||$('#dlg').classList.contains('open'))return;if($('#imgv').classList.contains('open')){closeImg();return}if(!$('#vw').classList.contains('open')&&$('#nfPanel').classList.contains('open')){closeNf();return}if(!$('#selbar').hidden){hideSel();return}if($('#sum').classList.contains('open')){closeSummary();return}if($('#study').classList.contains('open')){closeStudy();return}closeReader()});
 let rzt=0,lastW=innerWidth;window.addEventListener('resize',()=>{if(!$('#vw').classList.contains('open')||innerWidth===lastW)return;lastW=innerWidth;clearTimeout(rzt);rzt=setTimeout(()=>panes.forEach(p=>p.relayout()),250)});
 /* study panel */
 $('#stClose').onclick=closeStudy;
@@ -1165,11 +1171,209 @@ $('#sumShare').onclick=()=>{const t=$('#sumBody').innerText;if(navigator.share)n
 $('#sumPrint').onclick=()=>window.print();
 if(!navigator.share)$('#sumShare').hidden=true;
 
-function dialog(html,onOk,onRm){const d=$('#dlg');$('#dlgIn').onclick=null;$('#dlgIn').innerHTML=html;d.classList.add('open');const inp=d.querySelector('input:not([type=checkbox]):not([data-skip])');(inp||d.querySelector('[data-ok]')||d.querySelector('button')).focus();
+function dialog(html,onOk,onRm){const d=$('#dlg');$('#dlgIn').onclick=null;$('#dlgIn').innerHTML=html;d.classList.add('open');const inp=d.querySelector('input:not([type=checkbox]):not([data-skip])');{const fe=inp||d.querySelector('[data-ok]')||d.querySelector('button');if(fe)fe.focus()}
   const close=()=>{d.classList.remove('open');d.onclick=null;d.onkeydown=null};
   d.onclick=e=>{if(e.target===d||e.target.closest('[data-x]'))close();else if(e.target.closest('[data-rm]')){close();onRm&&onRm()}else if(e.target.closest('[data-ok]')){if(onOk(inp&&inp.value)!==false)close()}};
   d.onkeydown=e=>{if(e.key==='Escape')close();if(e.key==='Enter'&&e.target.id==='mYear'){e.preventDefault();$('#mYearAdd').click();return}if(e.key==='Enter'&&inp&&e.target===inp){e.preventDefault();if(onOk(inp.value)!==false)close()}}}
 function askSubject(){dialog(`<h2>Add a subject</h2><label for="ns">Subject name</label><input id="ns" maxlength="40" placeholder="e.g. Forensic Medicine, Community Medicine"><div class="row"><button class="btn ghost" data-x>Cancel</button><button class="btn" data-ok>Add</button></div>`,v=>{v=(v||'').trim();if(!v)return false;if(!subjects.includes(v)){subjects.push(v);saveSubjects()}cur=v;render();runSearch()})}
+
+/* ================= lecture notes folders: per subject, with subfolders; PDFs inside are searchable ================= */
+let notes={folders:[],files:[]};const nfAt={};let nfOpen=true,nfBox='lect',nfReopen=false;
+const boxOf=x=>x.box||'lect';const atKey=()=>cur+'|'+nfBox;
+const saveNotes=()=>tx('kv','readwrite',s=>s.put(notes,'notes')).catch(()=>{});
+const nfFolder=id=>notes.folders.find(f=>f.id===id);
+const nfKids=(subj,pid,box)=>notes.folders.filter(f=>f.subject===subj&&boxOf(f)===(box||nfBox)&&(f.parent||'')===(pid||'')).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+const nfPdfs=(subj,fid)=>[...lib.values()].filter(r=>r.nf&&r.subject===subj&&boxOf(r)===nfBox&&(r.folder||'')===(fid||''));
+const nfOthers=(subj,fid)=>notes.files.filter(f=>f.subject===subj&&boxOf(f)===nfBox&&(f.folder||'')===(fid||''));
+function nfDesc(id){const out=[id];for(let i=0;i<out.length;i++)for(const f of notes.folders)if(f.parent===out[i])out.push(f.id);return out}
+function nfCount(subj,id){const ids=new Set(nfDesc(id));return [...lib.values()].filter(r=>r.nf&&r.subject===subj&&ids.has(r.folder)).length+notes.files.filter(f=>f.subject===subj&&ids.has(f.folder)).length+notes.folders.filter(f=>ids.has(f.parent)).length}
+function nfPath(id){const p=[];let f=nfFolder(id);while(f){p.unshift(f);f=nfFolder(f.parent)}return p}
+const nfIcon=n=>/\.(png|jpe?g|gif|webp|heic|heif)$/i.test(n)?'🖼️':/\.(pptx?|key)$/i.test(n)?'📊':/\.(docx?|pages|rtf|txt|md)$/i.test(n)?'📝':/\.(mp3|m4a|wav|aac)$/i.test(n)?'🎧':/\.(mp4|mov|m4v|webm)$/i.test(n)?'🎬':'📄';
+function nfHtml(){
+  const subj=cur;let at=nfAt[atKey()]||'';if(at&&!nfFolder(at))at=nfAt[atKey()]='';
+  const path=nfPath(at),kids=nfKids(subj,at),pdfs=nfPdfs(subj,at).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})),oth=nfOthers(subj,at).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+  let h=`<div class="nf">`;
+  h+=`<nav class="crumb"><button data-nfgo="">📁 ${esc(boxName(nfBox))}</button>${path.map(f=>`<span>›</span><button data-nfgo="${f.id}">${esc(f.name)}</button>`).join('')}</nav>`;
+  h+=`<div class="nfbtns"><button class="btn sm" data-nfadd>+ Add files here</button><button class="btn ghost sm" data-nfnew>+ New folder</button>${at?`<button class="btn ghost sm" data-nfup>‹ Back</button><button class="btn ghost sm" data-nfmenu="${at}">Folder options</button>`:''}</div>`;
+  if(!kids.length&&!pdfs.length&&!oth.length)h+=`<p class="note">${at?'This folder is empty.':nfBox==='lect'?`Your lecture notes for ${esc(subj)}. Make folders like “Unit 1” or “Dr Rao’s classes”, open one, and add PDFs, photos, slides or any file. PDFs here are searchable like your books.`:nfBox!=='other'?`Your “${esc(boxName(nfBox))}” files for ${esc(subj)}. Make folders, open one, and add PDFs, photos or any file. PDFs here are searchable too.`:`Any other PDFs for ${esc(subj)}: standard books, Indian books, coaching notes, question banks. Make folders and add PDFs or any file. PDFs here are searchable too.`}</p>`;
+  h+='<ul class="nfl">';
+  for(const f of kids){const n=nfCount(subj,f.id);h+=`<li><button class="nfrow" data-nfgo="${f.id}"><i>📁</i><b>${esc(f.name)}</b><small>${n?n+' item'+(n>1?'s':''):'empty'}</small></button><button class="dots" data-nfmenu="${f.id}" aria-label="Folder options">⋯</button></li>`}
+  for(const r of pdfs){const j=jobs.find(x=>x.rec===r||x.id===r.id);
+    const st=j?`<span class="nfst" id="job-${r.id}"><span>${esc(j.stage)}…</span><div class="bar"><div></div></div></span>`:r.status==='ready'?`${r.pages} pages · searchable`:`Stopped at page ${Math.min(r.next,r.pages)} of ${r.pages||'?'}`;
+    h+=`<li><button class="nfrow" ${r.status==='ready'?`data-open="${r.id}"`:`data-resume="${r.id}"`}><i>📕</i><b>${esc(r.name)}</b><small>${st}</small></button><button class="dots" data-nfpdf="${r.id}" aria-label="File options">⋯</button></li>`}
+  for(const f of oth)h+=`<li><button class="nfrow" data-nfopen="${f.id}"><i>${nfIcon(f.name)}</i><b>${esc(f.name)}</b><small>${fmtSize(f.size||0)}</small></button><button class="dots" data-nffile="${f.id}" aria-label="File options">⋯</button></li>`;
+  for(const j of jobs.filter(j=>j.kind==='new'&&j.nf&&j.subject===subj&&boxOf(j)===nfBox&&(j.folder||'')===at&&!j.rec))h+=`<li><span class="nfrow"><i>📕</i><b>${esc(j.file.name)}</b><small class="nfst" id="job-${j.id}"><span>Waiting…</span><div class="bar"><div></div></div></small></span></li>`;
+  for(const j of failed.filter(j=>j.nf&&j.subject===subj&&boxOf(j)===nfBox&&(j.folder||'')===at))h+=`<li><span class="nfrow"><i>⚠️</i><b>${esc(j.file.name)}</b><small class="warn">${esc(j.err)}</small></span><button class="dots" data-dismiss="${j.id}">OK</button></li>`;
+  return h+'</ul></div>';
+}
+function nfTotal(subj,box){return notes.folders.filter(f=>f.subject===subj&&boxOf(f)===box).length+[...lib.values()].filter(r=>r.nf&&r.subject===subj&&boxOf(r)===box).length+notes.files.filter(f=>f.subject===subj&&boxOf(f)===box).length}
+function paintNotes(){
+  for(const{k,n:nm}of boxList()){const b=$('#box_'+k);if(b){const n=nfTotal(cur,k);b.textContent=`📁 ${nm}${n?` (${n})`:''}`}}
+  if(!$('#nfPanel').classList.contains('open'))return;
+  $('#nfTitle').textContent=`${boxName(nfBox)} · ${cur}`;$('#nfBox').innerHTML=nfHtml();jobs.forEach(paintJob)}
+function openNf(box){if(box)nfBox=box;$('#nfPanel').classList.add('open');document.body.style.overflow='hidden';paintNotes()}
+function closeNf(){$('#nfPanel').classList.remove('open');if(!$('#vw').classList.contains('open')&&!$('#study').classList.contains('open'))document.body.style.overflow=''}
+async function nfAddFiles(list){
+  const subj=cur,box=nfBox,folder=nfAt[atKey()]||'',pdf=[];let n=0;
+  for(const f of list){
+    if(/\.pdf$/i.test(f.name)||f.type==='application/pdf'){pdf.push(f);continue}
+    const id='n'+uid();toast(`Saving ${f.name}…`);
+    try{const where=await storeFile(id,f,()=>{});notes.files.push({id,name:f.name,type:f.type||'',size:f.size,subject:subj,box,folder,where,added:Date.now()});n++}
+    catch(e){toast(e&&e.name==='QuotaExceededError'?'Not enough space for '+f.name:'Could not save '+f.name)}
+  }
+  if(n){await saveNotes();toast(`${n} file${n>1?'s':''} added`)}
+  if(list.length===1&&n===1){render();nfOpenFile(notes.files[notes.files.length-1])}
+  for(const f of pdf)jobs.push({kind:'new',file:f,subject:subj,cat:box==='lect'?'lect':'mine',copy:true,ocr:prefs.ocr,nf:true,box,folder,openNow:list.length===1,id:'b'+uid(),stage:'Waiting',done:0,total:0});
+  render();if(pdf.length)runJobs();
+}
+async function nfBlob(f){
+  let b=null;
+  if(f.where==='opfs'&&OPFS)try{b=await(await OPFS.getFileHandle(f.id+'.pdf')).getFile()}catch(e){}
+  if(!b)try{b=await tx('file','readonly',s=>s.get(f.id))}catch(e){}
+  return b?new File([b],f.name,{type:f.type||b.type||''}):null;
+}
+async function nfOpenFile(f){
+  const file=await nfBlob(f);if(!file){toast('This file is missing. Add it again.');return}
+  if(/^image\//.test(file.type)||/\.(png|jpe?g|gif|webp|heic|heif)$/i.test(f.name)){openImg(file,f,notes.files.includes(f));return}
+  const url=URL.createObjectURL(file),img=false,txt=/^text\//.test(file.type)||/\.(txt|md)$/i.test(f.name);
+  const canShare=navigator.canShare&&navigator.canShare({files:[file]});
+  let body=img?`<img class="nfimg" src="${url}" alt="${esc(f.name)}">`:txt?`<pre class="nftxt">${esc((await file.text()).slice(0,200000))}</pre>`:`<p>This kind of file (${esc(f.name.split('.').pop().toUpperCase())}) opens in another app. Tap <b>Open in…</b> and pick an app such as PowerPoint, Word, Keynote or Files.</p>`;
+  dialog(`<h2>${esc(f.name)}</h2>${body}<div class="row">${canShare?'<button class="btn ghost" id="nfShare" type="button">Open in… / Share</button>':''}<a class="btn ghost" href="${url}" download="${esc(f.name)}">Save</a><button class="btn" data-x>Close</button></div>`,()=>{});
+  const s=$('#nfShare');if(s)s.onclick=()=>navigator.share({files:[file],title:f.name}).catch(()=>{});
+}
+function nfFolderOpts(subj,except){const bad=new Set(except?nfDesc(except):[]);const out=[`<option value="">${esc(boxName(nfBox))} (top)</option>`];
+  const walk=(pid,d)=>{for(const f of nfKids(subj,pid)){if(bad.has(f.id))continue;out.push(`<option value="${f.id}">${'— '.repeat(d)}${esc(f.name)}</option>`);walk(f.id,d+1)}};walk('',1);return out.join('')}
+function nfNewFolder(){
+  const subj=cur,parent=nfAt[atKey()]||'';
+  dialog(`<h2>New folder</h2><label for="nfName">Folder name</label><input id="nfName" maxlength="60" placeholder="e.g. Unit 1 lectures"><div class="row"><button class="btn ghost" data-x>Cancel</button><button class="btn" data-ok>Create</button></div>`,v=>{v=(v||'').trim();if(!v)return false;notes.folders.push({id:'f'+uid(),name:v,parent,subject:subj,box:nfBox,added:Date.now()});saveNotes();render()});
+}
+function nfFolderMenu(id){
+  const f=nfFolder(id);if(!f)return;
+  dialog(`<h2>📁 ${esc(f.name)}</h2><label for="nfName">Name</label><input id="nfName" maxlength="60" value="${esc(f.name)}"><label for="nfMove">Inside</label><select id="nfMove">${nfFolderOpts(f.subject,f.id)}</select><div class="row"><button class="btn ghost left" data-rm>Delete folder</button><button class="btn ghost" data-x>Cancel</button><button class="btn" data-ok>Save</button></div>`,
+    v=>{v=(v||'').trim();if(!v)return false;f.name=v;f.parent=$('#nfMove').value;saveNotes();render()},
+    ()=>{const n=nfCount(f.subject,f.id);
+      dialog(`<h2>Delete “${esc(f.name)}”?</h2><p>${n?`Everything inside it (${n} item${n>1?'s':''}, including subfolders) will be deleted from this app. `:''}Your original files in Files or Photos are not touched.</p><div class="row"><button class="btn ghost" data-x>Cancel</button><button class="btn" data-ok>Delete</button></div>`,()=>{nfDeleteFolder(f)})});
+  const sel=$('#nfMove');if(sel)sel.value=f.parent||'';
+}
+async function nfDeleteFolder(f){
+  const ids=new Set(nfDesc(f.id));
+  for(const r of[...lib.values()])if(r.nf&&ids.has(r.folder)){const i=jobs.findIndex(j=>j.id===r.id);if(i>0)jobs.splice(i,1);await removeBook(r.id)}
+  for(const x of notes.files.filter(x=>ids.has(x.folder)))await nfRemoveFile(x,true);
+  notes.folders=notes.folders.filter(x=>!ids.has(x.id));
+  for(const k of Object.keys(nfAt))if(ids.has(nfAt[k]))nfAt[k]=f.parent||'';
+  await saveNotes();render();setStatus();
+}
+async function nfRemoveFile(f,quiet){
+  notes.files=notes.files.filter(x=>x.id!==f.id);
+  try{await tx('file','readwrite',s=>s.delete(f.id))}catch(e){}
+  if(OPFS)try{await OPFS.removeEntry(f.id+'.pdf')}catch(e){}
+  if(!quiet){await saveNotes();render();setStatus()}
+}
+function nfFileMenu(f,isPdf){
+  const name=isPdf?f.name:f.name.replace(/\.[^.]+$/,''),ext=isPdf?'':(f.name.match(/\.[^.]+$/)||[''])[0];
+  dialog(`<h2>${esc(f.name)}</h2><label for="nfName">Name</label><input id="nfName" maxlength="120" value="${esc(name)}"><label for="nfMove">Folder</label><select id="nfMove">${nfFolderOpts(f.subject)}</select><div class="row"><button class="btn ghost left" data-rm>Delete</button><button class="btn ghost" data-x>Cancel</button><button class="btn" data-ok>Save</button></div>`,
+    v=>{v=(v||'').trim();if(!v)return false;f.folder=$('#nfMove').value;if(isPdf){f.name=v;saveMeta(f);runSearch()}else{f.name=v+ext;saveNotes()}render()},
+    ()=>dialog(`<h2>Delete this file?</h2><p>“${esc(f.name)}” will be deleted from this app${isPdf?', with its search index and your highlights in it':''}. Your original file is not touched.</p><div class="row"><button class="btn ghost" data-x>Cancel</button><button class="btn" data-ok>Delete</button></div>`,()=>{if(isPdf){const i=jobs.findIndex(j=>j.id===f.id);if(i>0)jobs.splice(i,1);removeBook(f.id)}else nfRemoveFile(f)}));
+  const sel=$('#nfMove');if(sel)sel.value=f.folder||'';
+}
+$('#nfBox').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if('nfgo' in d){nfAt[atKey()]=d.nfgo;paintNotes();return}
+  if('nfup' in d){const f=nfFolder(nfAt[atKey()]);nfAt[atKey()]=f?f.parent||'':'';paintNotes();return}
+  if('nfadd' in d){$('#nfFile').click();return}
+  if('nfnew' in d){nfNewFolder();return}
+  if(d.nfmenu){nfFolderMenu(d.nfmenu);return}
+  if(d.nfopen){const f=notes.files.find(x=>x.id===d.nfopen);if(f)nfOpenFile(f);return}
+  if(d.nffile){const f=notes.files.find(x=>x.id===d.nffile);if(f)nfFileMenu(f,false);return}
+  if(d.nfpdf){const r=lib.get(d.nfpdf);if(r)nfFileMenu(r,true);return}
+  if(d.open){nfReopen=true;closeNf();openBook(lib.get(d.open),{p:1,y:0});return}
+  if(d.resume){const r=lib.get(d.resume);if(r&&!jobs.some(j=>j.id===r.id)){jobs.push({kind:'resume',rec:r,id:r.id,stage:'Waiting',done:0,total:0});render();runJobs()}return}
+  if(d.dismiss){const i=failed.findIndex(j=>j.id===d.dismiss);if(i>=0)failed.splice(i,1);render();return}
+});
+$('#nfClose').onclick=closeNf;
+$('#nfFile').onchange=e=>{const l=[...e.target.files];e.target.value='';if(l.length)nfAddFiles(l)};
+
+
+/* ================= your own folder buttons, and arranging the top buttons ================= */
+let ui={boxes:[],order:null};
+const saveUi=()=>tx('kv','readwrite',s=>s.put(ui,'ui')).catch(()=>{});
+const boxList=()=>[{k:'lect',n:'Lecture notes'},...ui.boxes];
+const boxName=k=>(boxList().find(b=>b.k===k)||{n:'Folder'}).n;
+const TOOL_STATIC={fig:'#figBtn',study:'#studyBtn',revise:'#reviseBtn'};
+const TOOL_NAME={fig:'Figures and spotters',study:'My study',revise:'Flashcards'};
+function toolOrder(){
+  const all=[...boxList().map(b=>'box:'+b.k),...Object.keys(TOOL_STATIC)];
+  const o=(ui.order||[]).filter(x=>all.includes(x));
+  for(const x of all)if(!o.includes(x)){if(x.startsWith('box:')){let i=-1;o.forEach((y,j)=>{if(y.startsWith('box:'))i=j});o.splice(i+1,0,x)}else o.push(x)}
+  return o;
+}
+function renderTools(){
+  const T=$('.tools');T.querySelectorAll('.tl.box').forEach(b=>b.remove());
+  T.appendChild($('#toolAdd'));
+  for(const id of toolOrder()){let el;
+    if(id.startsWith('box:')){const k=id.slice(4);el=document.createElement('button');el.type='button';el.className='tl box';el.dataset.box=k;el.id='box_'+k}
+    else el=$(TOOL_STATIC[id]);
+    if(el)T.appendChild(el)}
+  T.appendChild($('#toolArr'));paintNotes();
+}
+$('.tools').addEventListener('click',e=>{const b=e.target.closest('[data-box]');if(b)openNf(b.dataset.box)});
+$('#toolAdd').onclick=()=>dialog(`<h2>New folder button</h2><p class="note" style="margin:0 0 10px">It appears next to Lecture notes. Each subject keeps its own files in it, with subfolders, and you can add PDFs, photos or any file.</p><label for="tbName">Name</label><input id="tbName" maxlength="30" placeholder="e.g. Spotters, X-rays, Charts, Instruments"><div class="row"><button class="btn ghost" data-x>Cancel</button><button class="btn" data-ok>Create</button></div>`,v=>{
+  v=(v||'').trim();if(!v)return false;const k='c'+uid();ui.boxes.push({k,n:v});saveUi();renderTools();setTimeout(()=>openNf(k),50)});
+function arrange(){
+  const o=toolOrder(),nameOf=id=>id.startsWith('box:')?'📁 '+boxName(id.slice(4)):TOOL_NAME[id];
+  dialog(`<h2>Arrange buttons</h2><p class="note" style="margin:0 0 10px">Move buttons left or right. The order is saved.</p><ul class="arr">${o.map((id,i)=>{const k=id.startsWith('box:c')?id.slice(4):null;return`<li><span>${esc(nameOf(id))}</span><button type="button" data-mv="${i}:-1" ${i===0?'disabled':''} aria-label="Move left">◀</button><button type="button" data-mv="${i}:1" ${i===o.length-1?'disabled':''} aria-label="Move right">▶</button>${k?`<button type="button" data-bren="${k}" aria-label="Rename">✎</button><button type="button" data-bdel="${k}" aria-label="Delete">🗑</button>`:'<i></i><i></i>'}</li>`}).join('')}</ul><div class="row"><button class="btn ghost left" type="button" data-arreset>Reset order</button><button class="btn" data-x>Done</button></div>`,()=>{});
+  $('#dlgIn').onclick=e=>{
+    const m=e.target.closest('[data-mv]');if(m){const[i,d]=m.dataset.mv.split(':').map(Number);const j=i+d;if(j<0||j>=o.length)return;[o[i],o[j]]=[o[j],o[i]];ui.order=o;saveUi();renderTools();arrange();return}
+    if(e.target.closest('[data-arreset]')){ui.order=null;saveUi();renderTools();arrange();return}
+    const r=e.target.closest('[data-bren]');if(r){const b=ui.boxes.find(x=>x.k===r.dataset.bren);if(!b)return;
+      dialog(`<h2>Rename</h2><label for="tbName">Name</label><input id="tbName" maxlength="30" value="${esc(b.n)}"><div class="row"><button class="btn ghost" data-x>Cancel</button><button class="btn" data-ok>Save</button></div>`,v=>{v=(v||'').trim();if(!v)return false;b.n=v;saveUi();renderTools();setTimeout(arrange,50)});return}
+    const dl=e.target.closest('[data-bdel]');if(dl){const b=ui.boxes.find(x=>x.k===dl.dataset.bdel);if(!b)return;
+      const n=subjects.reduce((a,s)=>a+nfTotal(s,b.k),0);
+      dialog(`<h2>Delete “${esc(b.n)}”?</h2><p>${n?`Its ${n} folder${n>1?'s and files':' or file'} in every subject will be deleted from this app. `:''}Your original files are not touched.</p><div class="row"><button class="btn ghost" data-x>Cancel</button><button class="btn" data-ok>Delete</button></div>`,()=>{deleteBox(b.k)});return}
+  };
+}
+async function deleteBox(k){
+  for(const f of notes.folders.filter(f=>boxOf(f)===k&&!f.parent))await nfDeleteFolder(f);
+  for(const r of[...lib.values()])if(r.nf&&boxOf(r)===k){const i=jobs.findIndex(j=>j.id===r.id);if(i>0)jobs.splice(i,1);await removeBook(r.id)}
+  for(const f of notes.files.filter(f=>boxOf(f)===k))await nfRemoveFile(f,true);
+  notes.folders=notes.folders.filter(f=>boxOf(f)!==k);await saveNotes();
+  ui.boxes=ui.boxes.filter(b=>b.k!==k);if(ui.order)ui.order=ui.order.filter(x=>x!=='box:'+k);saveUi();
+  if(nfBox===k)closeNf();renderTools();render();setStatus();
+}
+$('#toolArr').onclick=arrange;
+
+
+/* ================= picture viewer with zoom ================= */
+let iv={f:null,file:null,url:null,z:1,fromFolder:false};
+function ivSize(){const img=$('#ivImg'),s=$('#ivScr');if(!img.naturalWidth)return;const fit=Math.min(s.clientWidth/img.naturalWidth,s.clientHeight/img.naturalHeight);img.style.width=Math.max(40,img.naturalWidth*fit*iv.z)+'px';$('#ivPct').textContent=Math.round(iv.z*100)+'%'}
+function ivZoom(z,cx,cy){
+  const s=$('#ivScr'),img=$('#ivImg'),r=s.getBoundingClientRect();cx=cx==null?s.clientWidth/2:cx;cy=cy==null?s.clientHeight/2:cy;
+  const ow=img.offsetWidth,ol=img.offsetLeft,ot=img.offsetTop,px=(s.scrollLeft+cx-ol)/ow,py=(s.scrollTop+cy-ot)/(img.offsetHeight||1);
+  iv.z=Math.max(0.5,Math.min(8,z));ivSize();
+  s.scrollLeft=img.offsetLeft+px*img.offsetWidth-cx;s.scrollTop=img.offsetTop+py*img.offsetHeight-cy;
+}
+async function openImg(file,f,fromFolder){
+  if(iv.url)URL.revokeObjectURL(iv.url);
+  iv={f,file,url:URL.createObjectURL(file),z:1,fromFolder};
+  $('#ivName').textContent=f.name;
+  $('#ivShare').hidden=!(navigator.canShare&&navigator.canShare({files:[file]}));
+  const img=$('#ivImg');img.onload=()=>{ivSize();$('#ivScr').scrollTop=0;$('#ivScr').scrollLeft=0};img.src=iv.url;
+  $('#imgv').classList.add('open');document.body.style.overflow='hidden';
+}
+function closeImg(){$('#imgv').classList.remove('open');$('#ivImg').removeAttribute('src');if(iv.url)URL.revokeObjectURL(iv.url);iv.url=null;
+  if(!$('#vw').classList.contains('open')&&!$('#study').classList.contains('open')&&!$('#nfPanel').classList.contains('open'))document.body.style.overflow=''}
+$('#ivClose').onclick=closeImg;$('#ivIn').onclick=()=>ivZoom(iv.z*1.4);$('#ivOut').onclick=()=>ivZoom(iv.z/1.4);$('#ivFit').onclick=()=>ivZoom(1);
+$('#ivShare').onclick=()=>navigator.share({files:[iv.file],title:iv.f.name}).catch(()=>{});
+window.addEventListener('resize',()=>{if($('#imgv').classList.contains('open'))ivSize()});
+(()=>{const s=$('#ivScr');let st=null,lastTap=0;
+  s.addEventListener('touchstart',e=>{if(e.touches.length===2){const[a,b]=e.touches,r=s.getBoundingClientRect();st={d:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY),z:iv.z,cx:(a.clientX+b.clientX)/2-r.left,cy:(a.clientY+b.clientY)/2-r.top}}
+    else if(e.touches.length===1){const t=Date.now();if(t-lastTap<300){const r=s.getBoundingClientRect();ivZoom(iv.z>1.2?1:2.5,e.touches[0].clientX-r.left,e.touches[0].clientY-r.top);lastTap=0}else lastTap=t}},{passive:true});
+  s.addEventListener('touchmove',e=>{if(st&&e.touches.length===2){e.preventDefault();const[a,b]=e.touches;ivZoom(st.z*Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)/st.d,st.cx,st.cy)}},{passive:false});
+  s.addEventListener('touchend',e=>{if(e.touches.length<2)st=null});
+  s.addEventListener('wheel',e=>{if(!e.ctrlKey)return;e.preventDefault();const r=s.getBoundingClientRect();ivZoom(iv.z*(e.deltaY<0?1.1:0.9),e.clientX-r.left,e.clientY-r.top)},{passive:false});
+})();
+document.addEventListener('gesturestart',e=>{if(e.target.closest&&(e.target.closest('#ivScr')||e.target.closest('.scr')))e.preventDefault()});
+
 
 if(!pdfjs)$('#status').textContent='The PDF reader failed to load. Reinstall the app.';
 else init();

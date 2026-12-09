@@ -183,6 +183,38 @@ h2 .x{font:600 13px/1 system-ui,sans-serif;border:0;background:none;color:var(--
 /* study and summary overlays */
 .ov{position:fixed;inset:0;background:var(--bg);z-index:22;display:none;flex-direction:column}
 .ov.open{display:flex}
+.ov.iv{z-index:32;background:#111}.ov.iv .ovbar{background:var(--bg)}
+.ov.iv .ovbar h2{font-size:16px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ivs{flex:1;overflow:auto;display:flex;-webkit-overflow-scrolling:touch}
+.ivs img{margin:auto;flex:none;display:block;max-width:none;user-select:none;-webkit-user-drag:none}
+.arr{list-style:none;margin:0 0 8px;padding:0}.arr li{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding:6px 0}
+.arr li span{flex:1;font-weight:700;min-width:0}.arr li i{width:44px}
+.arr button{min-width:44px;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:16px;cursor:pointer}
+.arr button:disabled{opacity:.3}
+.nf{border:1px solid var(--line);border-radius:14px;margin:0 0 14px;background:var(--card,transparent);overflow:hidden}
+.nf>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;font-weight:800;font-size:16px}
+.nf>summary::-webkit-details-marker{display:none}
+.nf>summary small{font-weight:600;color:var(--mut);font-size:13px}
+.nf>summary::after{content:'▾';color:var(--mut);margin-left:6px}.nf:not([open])>summary::after{content:'▸'}
+.nf .crumb{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:0 10px 6px;font-size:14px}
+.nf .crumb button{border:0;background:none;color:var(--brand2);font-weight:700;padding:6px 4px;min-height:36px;cursor:pointer}
+.nf .crumb button:last-child{color:var(--ink)}.nf .crumb span{color:var(--mut)}
+.nfbtns{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px}
+.nf .note{padding:0 14px 12px;margin:0}
+.nfl{list-style:none;margin:0;padding:0 6px 8px}
+.nfl li{display:flex;align-items:center;border-top:1px solid var(--line)}
+.nfrow{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;background:none;color:var(--ink);text-align:left;padding:10px 8px;min-height:52px;cursor:pointer;font:inherit}
+.nfrow i{font-style:normal;font-size:22px;flex:none}
+.nfrow b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.nfrow small{flex:none;color:var(--mut);font-size:12px;max-width:45%;text-align:right}
+.nfst{display:block;min-width:120px}.nfst .bar{margin-top:4px}
+.nfl .dots{flex:none;border:0;background:none;color:var(--mut);font-size:22px;min-width:44px;min-height:44px;cursor:pointer;border-radius:10px}
+.nfimg{display:block;max-width:100%;max-height:70vh;margin:0 auto 10px;border-radius:8px}
+.nftxt{white-space:pre-wrap;max-height:60vh;overflow:auto;font-size:14px;background:var(--line);padding:10px;border-radius:8px}
+.tl.add{font-size:20px;font-weight:800;min-width:44px;padding:0 12px}
+.tl.arrb{opacity:.85}
+.tl.box{font-weight:800;background:#ffffff1f}
+
 .ovbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:calc(var(--sat) + 10px) calc(max(4vw,12px) + var(--sar)) 10px calc(max(4vw,12px) + var(--sal));border-bottom:1px solid var(--line)}
 .ovbar h2{margin:0;flex:1}
 .ovin{flex:1;overflow:auto;padding:16px calc(max(4vw,12px) + var(--sar)) calc(40px + var(--sab)) calc(max(4vw,12px) + var(--sal))}
@@ -230,7 +262,7 @@ h2 .x{font:600 13px/1 system-ui,sans-serif;border:0;background:none;color:var(--
     </div>
     <button type="button" class="mic" id="mic" aria-label="Search by voice" hidden><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11h-2z"/></svg></button>
   </form>
-  <div class="tools"><button type="button" class="tl" id="figBtn" aria-pressed="false">Figures and spotters</button><button type="button" class="tl" id="studyBtn">My study: notes, tracker, PYQ, backup</button><button type="button" class="tl" id="reviseBtn">Flashcards</button></div>
+  <div class="tools"><button type="button" class="tl add" id="toolAdd" aria-label="Make a new folder button">+</button><button type="button" class="tl" id="figBtn" aria-pressed="false">Figures and spotters</button><button type="button" class="tl" id="studyBtn">My study: notes, tracker, PYQ, backup</button><button type="button" class="tl" id="reviseBtn">Flashcards</button><button type="button" class="tl arrb" id="toolArr" aria-label="Arrange buttons">⇄ Arrange</button></div>
   <div class="status" id="status">Opening your library…</div>
   <nav class="tabs" id="tabs" role="tablist" aria-label="Subjects"></nav>
 </header>
@@ -245,6 +277,7 @@ h2 .x{font:600 13px/1 system-ui,sans-serif;border:0;background:none;color:var(--
       <label class="opt"><input type="checkbox" id="optOcr" checked><span>Read scanned pages (OCR)</span><small>Makes photographed or scanned pages searchable. It is slow, about 1 to 3 seconds a page, and runs only on pages without text.</small></label>
       <button class="btn wide" id="addBtn" type="button">Add PDFs</button>
       <input id="file" type="file" accept="application/pdf,.pdf" multiple hidden>
+      <input id="nfFile" type="file" multiple hidden>
       <input id="relinkFile" type="file" accept="application/pdf,.pdf" multiple hidden>
     </div>
     <div id="shelf"></div>
@@ -273,6 +306,14 @@ h2 .x{font:600 13px/1 system-ui,sans-serif;border:0;background:none;color:var(--
   </div>
 </div>
 
+<div class="ov iv" id="imgv" role="dialog" aria-modal="true" aria-label="Picture">
+  <div class="ovbar"><h2 id="ivName"></h2><button class="btn ghost sm" id="ivOut" type="button" aria-label="Zoom out">−</button><span id="ivPct" class="pill">100%</span><button class="btn ghost sm" id="ivIn" type="button" aria-label="Zoom in">+</button><button class="btn ghost sm" id="ivFit" type="button">Fit</button><button class="btn ghost sm" id="ivShare" type="button">Share</button><button class="btn sm" id="ivClose" type="button">✕ Close</button></div>
+  <div class="ivs" id="ivScr"><img id="ivImg" alt=""></div>
+</div>
+<div class="ov" id="nfPanel" role="dialog" aria-modal="true" aria-label="Folders">
+  <div class="ovbar"><h2 id="nfTitle">Folders</h2><button class="btn ghost sm" id="nfClose" type="button">✕ Close</button></div>
+  <div class="ovin"><div id="nfBox"></div></div>
+</div>
 <div class="ov" id="study" role="dialog" aria-modal="true" aria-label="My study">
   <div class="ovbar"><h2>My study</h2><button class="btn ghost sm" id="stClose" type="button">✕ Close</button></div>
   <div class="ovin">
